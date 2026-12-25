@@ -4,6 +4,7 @@ MCP-Server für [weclapp](https://www.weclapp.com) auf Basis der REST-API v2. Er
 
 - **Artikel** lesen, anlegen, bearbeiten
 - **Ausgangsrechnungen** lesen
+- **Wiederkehrende Rechnungen** lesen und bearbeiten (abschaltbar, Standard: aus)
 - **Helpdesk-Tickets** lesen, anlegen, bearbeiten, kommentieren, Zeiten buchen und korrigieren
 - **Verträge** lesen und bearbeiten
 - **Projekte** und ihre **Projektschritte** lesen, anlegen, bearbeiten, Zeiten darauf buchen
@@ -22,6 +23,8 @@ Jede Schreibaktion landet in einem **Änderungsprotokoll** und lässt sich mit e
 | Artikel | `weclapp_search_articles`, `weclapp_get_article` | lesen |
 | | `weclapp_create_article`, `weclapp_update_article` | schreiben |
 | Rechnungen | `weclapp_search_sales_invoices`, `weclapp_get_sales_invoice` | lesen |
+| Wiederkehrende Rechnungen (nur mit `WECLAPP_RECURRING_INVOICES=true`) | `weclapp_search_recurring_invoices`, `weclapp_get_recurring_invoice` | lesen |
+| | `weclapp_update_recurring_invoice` | schreiben |
 | Tickets | `weclapp_search_tickets`, `weclapp_get_ticket` (inkl. Kommentare und Zeiten), `weclapp_list_time_records` | lesen |
 | | `weclapp_create_ticket`, `weclapp_update_ticket`, `weclapp_add_ticket_comment`, `weclapp_book_time`, `weclapp_update_time_record` | schreiben |
 | Verträge | `weclapp_search_contracts`, `weclapp_get_contract` | lesen |
@@ -50,6 +53,15 @@ Kommentare sind standardmäßig nur intern möglich. Für Kunden sichtbare Komme
 `weclapp_create_ticket` verlangt den Betreff (`subject`), den Kunden (`partyId`) und die Priorität (`ticketPriorityId`), denn für die Priorität setzt weclapp keinen Standardwert. Je nach Einstellung deines Mandanten ist auch die Kategorie (`ticketCategoryId`) Pflicht. Kanal und Status ergänzt weclapp selbst. Dazu kommen wahlweise Beschreibung, Ansprechpartner (`contactId`) und `billable`; alles Weitere nimmt `fields` mit den weclapp-Feldnamen auf.
 
 Ohne `assignedUserId` weist das Tool das Ticket dir zu. Ein zugewiesenes Ticket braucht einen passenden Status: weclapp trägt sonst „nicht zugewiesen“ ein und lehnt die Zuweisung dann ab. Gibst du keinen Status an, setzt das Tool deshalb den ersten Status mit internem Status `IN_PROGRESS` (meist „Zugewiesen“). Mit `{"assignedUserId": null}` in `fields` bleibt das Ticket ohne Zuweisung. Ob dein Mandant die Angaben annimmt, zeigt `dryRun: true`.
+
+### Wiederkehrende Rechnungen
+
+Wiederkehrende Rechnungen sind Vorlagen, aus denen weclapp regelmäßig Ausgangsrechnungen erzeugt. Nicht jeder weclapp-Vertrag enthält sie; der Nachfolger sind die Verträge. Die Tools gibt es deshalb nur mit `WECLAPP_RECURRING_INVOICES=true`.
+
+- `weclapp_search_recurring_invoices` sucht nach Nummer, Beschreibung, Kunde, Artikel, Intervall und Datum der nächsten Rechnung. `scheduled: true` zeigt nur Vorlagen mit geplanter nächster Rechnung.
+- `weclapp_update_recurring_invoice` ändert zum Beispiel Positionen, Preise, Intervall, Texte oder das Datum der nächsten Rechnung. Das wirkt auf alle künftigen Rechnungen, nicht auf bereits erzeugte.
+- **Mailwirkung:** weclapp erzeugt die Rechnung am `nextInvoiceDate` selbst und verschickt sie je nach Einstellung der Vorlage an den Kunden. Ein Datum von heute oder früher lehnt der Server ab, auch beim Rückgängigmachen, denn weclapp könnte sofort eine Rechnung erzeugen.
+- Anlegen und Löschen bietet der Server nicht an.
 
 ### Projekte und Projektschritte
 
@@ -125,6 +137,7 @@ git pull && docker compose up -d --build
 | `WECLAPP_TIMEZONE` | nein | Zeitzone des Mandanten als IANA-Name (Standard `Europe/Berlin`); gilt für Datumsangaben ohne Zeitzone und für die Ausgabe |
 | `WECLAPP_READ_ONLY` | nein | `true` = nur Lese-Tools |
 | `WECLAPP_ALLOW_PUBLIC_COMMENTS` | nein | `true` = Kommentare dürfen für Kunden sichtbar sein (Standard: aus) |
+| `WECLAPP_RECURRING_INVOICES` | nein | `true` = Tools für wiederkehrende Rechnungen anbieten (Standard: aus) |
 | `WECLAPP_AUDIT_DIR` | nein | Verzeichnis des Änderungsprotokolls; im Docker-Image `/data/audit`. Ohne Angabe: nur lesen |
 | `WECLAPP_AUDIT_RETENTION_DAYS` | nein | Aufbewahrung in Tagen (Standard 365, `0` = unbegrenzt) |
 | `WECLAPP_AUDIT_MAX_MB` | nein | Maximale Größe des Protokolls in MB (Standard 100, `0` = unbegrenzt); danach keine Schreibaktionen mehr |
@@ -233,6 +246,7 @@ Die Berichte beider Audits mit allen Befunden und verbleibenden Risiken findest 
 - Ob ein **öffentlicher Ticket-Kommentar** beim Kunden zusätzlich eine E-Mail auslöst, hängt von den weclapp-Einstellungen ab und ist nicht geprüft.
 - **Ticket anlegen:** Die OpenAPI-Spezifikation von weclapp nennt für `POST /ticket` keine Felder, die der Aufrufer mitschicken muss. Was oben zu Priorität, Kategorie, Kanal und Status steht, stammt aus Probeläufen an einem Mandanten und kann an anderen abweichen. Dort sind auch Anlegen, Zurücklesen und Löschen über `weclapp_undo_change` geprüft (`scripts/smoke-ticket.ts`, 25.11.2026); weclapp hat am angelegten Ticket nichts selbst geändert. Zieht ein Mandant nach dem Anlegen etwas nach (Zuweisungsregeln, automatischer Kommentar), bricht das Rückgängigmachen mit einer Meldung ab, statt zu löschen. Dieser Fall ist nur gegen den nachgebauten weclapp-Server getestet.
 - **Projekte und Projektschritte:** `/project` und `/projectTask` stehen nicht in der OpenAPI-Spezifikation von weclapp. Dass die API sie liefert, ist an einem Mandanten lesend beobachtet (`scripts/probe-projects.ts`, 25.11.2026): Felder, Listen, Zählung und der Bezug aus der Zeitbuchung. Am selben Tag hat weclapp dort im Probelauf (`scripts/smoke-project.ts`, `dryRun`) das Anlegen und Ändern von Projekt und Projektschritt sowie Zeitbuchungen auf beide angenommen und dabei nachweislich nichts gespeichert. Nicht geprüft ist das echte Anlegen und das Löschen über `weclapp_undo_change`; beides ist nur gegen den nachgebauten weclapp-Server getestet. Nicht dokumentiert ist, welche Werte Status, Priorität, Art und Rolle annehmen dürfen: die Tools reichen sie ungeprüft an weclapp weiter. Weil nicht dokumentiert, können sich diese Endpunkte ohne Ankündigung ändern. Projektaufträge (Kundenaufträge im Projektmodus) und das Aufgabenmodul von weclapp unterstützt der Server nicht.
+- **Wiederkehrende Rechnungen:** `/recurringInvoice` steht nicht in der OpenAPI-Spezifikation von weclapp. Lesen, Felder und Filter sind an einem Mandanten geprüft (25.12.2026). Das Ändern und Zurücksetzen ist nur gegen den nachgebauten weclapp-Server getestet; ob weclapp es annimmt, zeigt `scripts/smoke-recurring-invoice.ts`. Nicht bekannt ist, wann genau weclapp nach einer Änderung die nächste Rechnung erzeugt. Weil nicht dokumentiert, kann sich dieser Endpunkt ohne Ankündigung ändern.
 - **ODER-Suche:** `query` in der Artikel-, Vertrags-, Kunden- und Projektsuche nutzt die `or-`Filter von weclapp. Für Artikel ist das an einem Mandanten bestätigt (25.11.2026).
 - **Rückgängig bei Listen** (Vertragspositionen, Artikelpreise): Gelöschte Einträge legt weclapp mit neuer ID an. Dieses Verhalten ist nur gegen den nachgebauten weclapp-Server getestet.
 
@@ -259,14 +273,16 @@ Jeder PR durchläuft den PR-Check (`.github/workflows/check.yml`): Typecheck, Te
 node scripts/smoke-article.ts
 node scripts/smoke-ticket.ts
 node scripts/smoke-project.ts
+node scripts/smoke-recurring-invoice.ts
 node scripts/probe-projects.ts
 ```
 
-Die Skripte fragen Mandant und Token ab (den Token verdeckt). Die drei Rauchtests starten den Server lokal und arbeiten über die MCP-Tools, das Protokoll landet in `./audit`; die Probe spricht ohne Server direkt mit der API. `smoke-article.ts` und `smoke-ticket.ts` laufen erst als Probelauf, dann nach Rückfrage wirklich.
+Die Skripte fragen Mandant und Token ab (den Token verdeckt). Die Rauchtests starten den Server lokal und arbeiten über die MCP-Tools, das Protokoll landet in `./audit`; die Probe spricht ohne Server direkt mit der API. `smoke-article.ts` und `smoke-ticket.ts` laufen erst als Probelauf, dann nach Rückfrage wirklich.
 
 - `smoke-article.ts` legt einen inaktiven Testartikel an und löscht ihn auf Wunsch über `weclapp_undo_change` wieder.
 - `smoke-ticket.ts` legt ein Test-Ticket an, dir zugewiesen und mit abgeschalteten E-Mail-Vorlagen. Den Kunden wählst du aus, am besten die eigene Firma oder einen Testkunden. Das Skript zeigt, ob weclapp nach dem Anlegen selbst etwas am Ticket ändert, und löscht es auf Wunsch wieder; klappt das nicht, bietet es an, das Ticket zu schließen. Die Ticketnummer ist danach verbraucht.
 - `smoke-project.ts` liest ein Projekt mit Team, Schritten und Zeitbuchungen und lässt weclapp nach Rückfrage sechs Schreibaktionen nur im Probelauf prüfen: Zeit buchen, Projekt und Schritt ändern, Schritt und Projekt anlegen. Nach jedem Probelauf prüft es nach, dass weclapp wirklich nichts gespeichert hat.
+- `smoke-recurring-invoice.ts` nimmt eine wiederkehrende Rechnung ohne geplante nächste Rechnung, prüft nach Rückfrage zwei Änderungen im Probelauf, ändert nach einer zweiten Rückfrage die Beschreibung und setzt sie zurück.
 - `probe-projects.ts` liest direkt an der API, welcher Datentyp hinter `projectId` und `projectTaskId` einer Zeitbuchung steckt. Ausgegeben werden IDs, Feldnamen und Zählungen.
 
 ## Lizenz

@@ -11,6 +11,8 @@ export interface ToolContext {
   /** true: keine Schreib-Tools (ausdrücklich so konfiguriert oder kein Änderungsprotokoll vorhanden). */
   readOnly: boolean;
   allowPublicComments: boolean;
+  /** true: Tools für wiederkehrende Rechnungen anbieten (nicht jeder Mandant hat sie). */
+  recurringInvoices: boolean;
   audit: AuditLog | undefined;
   /** Schreiblimit pro Nutzer und Stunde. */
   writeBudget: WriteBudget;
