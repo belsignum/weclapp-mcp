@@ -72,7 +72,7 @@ export function createHttpServer(options: HttpOptions) {
       const user = ctx.authInfo?.extra?.user as Entity | undefined;
       if (!token || !user) throw new Error('Request ohne geprüften weclapp-Token.');
       const client = new WeclappClient(options.baseUrl, token, { fetch: options.fetch, currentUser: user });
-      return createWeclappServer(client, { readOnly: options.readOnly, allowPublicComments: options.allowPublicComments, audit: options.audit, writeBudget, timeZone: options.timeZone });
+      return createWeclappServer(client, { readOnly: options.readOnly, allowPublicComments: options.allowPublicComments, recurringInvoices: options.recurringInvoices, audit: options.audit, writeBudget, timeZone: options.timeZone });
     },
     { maxRequestBodySize: MAX_BODY_BYTES, onerror: (error) => log(`[weclapp-mcp] ${error.message}`) },
   );
@@ -177,6 +177,7 @@ async function main(): Promise<void> {
     baseUrl: config.baseUrl,
     readOnly: config.readOnly,
     allowPublicComments: config.allowPublicComments,
+    recurringInvoices: config.recurringInvoices,
     audit,
     maxWritesPerHour: config.maxWritesPerHour,
     timeZone: config.timeZone,

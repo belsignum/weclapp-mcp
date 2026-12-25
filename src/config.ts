@@ -7,6 +7,8 @@ export interface WeclappConfig {
   readOnly: boolean;
   /** true: Kommentare dürfen für Kunden sichtbar (public) geschrieben werden. */
   allowPublicComments: boolean;
+  /** true: Tools für wiederkehrende Rechnungen anbieten (nicht jeder Mandant hat sie). */
+  recurringInvoices: boolean;
   /** Verzeichnis des Änderungsprotokolls. Ohne Protokoll gibt es keine Schreib-Tools. */
   auditDir: string | undefined;
   /** Aufbewahrung des Protokolls in Tagen (0 = unbegrenzt). */
@@ -78,6 +80,7 @@ export function loadWeclappConfig(env: NodeJS.ProcessEnv = process.env): Weclapp
     baseUrl: baseUrl(env),
     readOnly: flag(env.WECLAPP_READ_ONLY),
     allowPublicComments: flag(env.WECLAPP_ALLOW_PUBLIC_COMMENTS),
+    recurringInvoices: flag(env.WECLAPP_RECURRING_INVOICES),
     auditDir: env.WECLAPP_AUDIT_DIR?.trim() || undefined,
     auditRetentionDays,
     auditMaxBytes: count(env, 'WECLAPP_AUDIT_MAX_MB', 100) * 1024 * 1024,

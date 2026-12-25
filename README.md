@@ -4,6 +4,7 @@ MCP-Server für [weclapp](https://www.weclapp.com) auf Basis der REST-API v2. Er
 
 - **Artikel** lesen, anlegen, bearbeiten
 - **Ausgangsrechnungen** lesen
+- **Wiederkehrende Rechnungen** lesen (abschaltbar, Standard: aus)
 - **Helpdesk-Tickets** lesen, anlegen, bearbeiten, kommentieren, Zeiten buchen und korrigieren
 - **Verträge** lesen und bearbeiten
 - **Projekte** und ihre **Projektschritte** lesen, anlegen, bearbeiten, Zeiten darauf buchen
@@ -22,6 +23,7 @@ Jede Schreibaktion landet in einem **Änderungsprotokoll** und lässt sich mit e
 | Artikel | `weclapp_search_articles`, `weclapp_get_article` | lesen |
 | | `weclapp_create_article`, `weclapp_update_article` | schreiben |
 | Rechnungen | `weclapp_search_sales_invoices`, `weclapp_get_sales_invoice` | lesen |
+| Wiederkehrende Rechnungen (nur mit `WECLAPP_RECURRING_INVOICES=true`) | `weclapp_search_recurring_invoices`, `weclapp_get_recurring_invoice` | lesen |
 | Tickets | `weclapp_search_tickets`, `weclapp_get_ticket` (inkl. Kommentare und Zeiten), `weclapp_list_time_records` | lesen |
 | | `weclapp_create_ticket`, `weclapp_update_ticket`, `weclapp_add_ticket_comment`, `weclapp_book_time`, `weclapp_update_time_record` | schreiben |
 | Verträge | `weclapp_search_contracts`, `weclapp_get_contract` | lesen |
@@ -50,6 +52,15 @@ Kommentare sind standardmäßig nur intern möglich. Für Kunden sichtbare Komme
 `weclapp_create_ticket` verlangt den Betreff (`subject`), den Kunden (`partyId`) und die Priorität (`ticketPriorityId`), denn für die Priorität setzt weclapp keinen Standardwert. Je nach Einstellung deines Mandanten ist auch die Kategorie (`ticketCategoryId`) Pflicht. Kanal und Status ergänzt weclapp selbst. Dazu kommen wahlweise Beschreibung, Ansprechpartner (`contactId`) und `billable`; alles Weitere nimmt `fields` mit den weclapp-Feldnamen auf.
 
 Ohne `assignedUserId` weist das Tool das Ticket dir zu. Ein zugewiesenes Ticket braucht einen passenden Status: weclapp trägt sonst „nicht zugewiesen“ ein und lehnt die Zuweisung dann ab. Gibst du keinen Status an, setzt das Tool deshalb den ersten Status mit internem Status `IN_PROGRESS` (meist „Zugewiesen“). Mit `{"assignedUserId": null}` in `fields` bleibt das Ticket ohne Zuweisung. Ob dein Mandant die Angaben annimmt, zeigt `dryRun: true`.
+
+### Wiederkehrende Rechnungen
+
+Wiederkehrende Rechnungen sind Vorlagen, aus denen weclapp regelmäßig Ausgangsrechnungen erzeugt. Nicht jeder weclapp-Vertrag enthält sie; der Nachfolger sind die Verträge. Die Tools gibt es deshalb nur mit `WECLAPP_RECURRING_INVOICES=true`.
+
+- `weclapp_search_recurring_invoices` sucht nach Nummer, Beschreibung, Kunde, Artikel, Intervall und Datum der nächsten Rechnung. `scheduled: true` zeigt nur Vorlagen mit geplanter nächster Rechnung.
+- `weclapp_get_recurring_invoice` liefert Positionen, Texte, Leistungszeitraum und E-Mail-Empfänger.
+- Die daraus erzeugten Rechnungen findet `weclapp_search_sales_invoices` mit dem Filter `recurringInvoiceId-eq=<id>`.
+- **Nur lesen:** Die API von weclapp lässt das Ändern nicht zu. Änderungen machst du in weclapp selbst.
 
 ### Projekte und Projektschritte
 
@@ -125,6 +136,7 @@ git pull && docker compose up -d --build
 | `WECLAPP_TIMEZONE` | nein | Zeitzone des Mandanten als IANA-Name (Standard `Europe/Berlin`); gilt für Datumsangaben ohne Zeitzone und für die Ausgabe |
 | `WECLAPP_READ_ONLY` | nein | `true` = nur Lese-Tools |
 | `WECLAPP_ALLOW_PUBLIC_COMMENTS` | nein | `true` = Kommentare dürfen für Kunden sichtbar sein (Standard: aus) |
+| `WECLAPP_RECURRING_INVOICES` | nein | `true` = Tools für wiederkehrende Rechnungen anbieten (Standard: aus) |
 | `WECLAPP_AUDIT_DIR` | nein | Verzeichnis des Änderungsprotokolls; im Docker-Image `/data/audit`. Ohne Angabe: nur lesen |
 | `WECLAPP_AUDIT_RETENTION_DAYS` | nein | Aufbewahrung in Tagen (Standard 365, `0` = unbegrenzt) |
 | `WECLAPP_AUDIT_MAX_MB` | nein | Maximale Größe des Protokolls in MB (Standard 100, `0` = unbegrenzt); danach keine Schreibaktionen mehr |
@@ -233,6 +245,7 @@ Die Berichte beider Audits mit allen Befunden und verbleibenden Risiken findest 
 - Ob ein **öffentlicher Ticket-Kommentar** beim Kunden zusätzlich eine E-Mail auslöst, hängt von den weclapp-Einstellungen ab und ist nicht geprüft.
 - **Ticket anlegen:** Die OpenAPI-Spezifikation von weclapp nennt für `POST /ticket` keine Felder, die der Aufrufer mitschicken muss. Was oben zu Priorität, Kategorie, Kanal und Status steht, stammt aus Probeläufen an einem Mandanten und kann an anderen abweichen. Dort sind auch Anlegen, Zurücklesen und Löschen über `weclapp_undo_change` geprüft (`scripts/smoke-ticket.ts`, 25.11.2026); weclapp hat am angelegten Ticket nichts selbst geändert. Zieht ein Mandant nach dem Anlegen etwas nach (Zuweisungsregeln, automatischer Kommentar), bricht das Rückgängigmachen mit einer Meldung ab, statt zu löschen. Dieser Fall ist nur gegen den nachgebauten weclapp-Server getestet.
 - **Projekte und Projektschritte:** `/project` und `/projectTask` stehen nicht in der OpenAPI-Spezifikation von weclapp. Dass die API sie liefert, ist an einem Mandanten lesend beobachtet (`scripts/probe-projects.ts`, 25.11.2026): Felder, Listen, Zählung und der Bezug aus der Zeitbuchung. Am selben Tag hat weclapp dort im Probelauf (`scripts/smoke-project.ts`, `dryRun`) das Anlegen und Ändern von Projekt und Projektschritt sowie Zeitbuchungen auf beide angenommen und dabei nachweislich nichts gespeichert. Nicht geprüft ist das echte Anlegen und das Löschen über `weclapp_undo_change`; beides ist nur gegen den nachgebauten weclapp-Server getestet. Nicht dokumentiert ist, welche Werte Status, Priorität, Art und Rolle annehmen dürfen: die Tools reichen sie ungeprüft an weclapp weiter. Weil nicht dokumentiert, können sich diese Endpunkte ohne Ankündigung ändern. Projektaufträge (Kundenaufträge im Projektmodus) und das Aufgabenmodul von weclapp unterstützt der Server nicht.
+- **Wiederkehrende Rechnungen:** `/recurringInvoice` steht nicht in der OpenAPI-Spezifikation von weclapp. Lesen, Felder und Filter sind an einem Mandanten geprüft (25.12.2026). Ändern geht nicht: weclapp antwortet auf `PUT` in v1 und v2 mit `405` und nennt als erlaubt nur `GET, HEAD, OPTIONS`. Weil nicht dokumentiert, kann sich dieser Endpunkt ohne Ankündigung ändern.
 - **ODER-Suche:** `query` in der Artikel-, Vertrags-, Kunden- und Projektsuche nutzt die `or-`Filter von weclapp. Für Artikel ist das an einem Mandanten bestätigt (25.11.2026).
 - **Rückgängig bei Listen** (Vertragspositionen, Artikelpreise): Gelöschte Einträge legt weclapp mit neuer ID an. Dieses Verhalten ist nur gegen den nachgebauten weclapp-Server getestet.
 
