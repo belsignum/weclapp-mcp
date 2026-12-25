@@ -90,7 +90,6 @@ export async function startSession(clientName: string): Promise<{ client: Client
     baseUrl: config.baseUrl,
     readOnly: false,
     allowPublicComments: false,
-    recurringInvoices: true,
     audit,
     timeZone: config.timeZone,
     allowedHosts: [],

@@ -3,11 +3,10 @@ import * as z from 'zod';
 import { CHANGE_ID_PATTERN, type ChangeEntry } from '../audit.ts';
 import { WeclappError, type Entity, type ListOptions, type WeclappClient } from '../weclapp/client.ts';
 import { toEpochMs } from '../weclapp/format.ts';
-import { assertFutureInvoiceDate } from '../weclapp/recurring.ts';
 import { READ, UPDATE, auditUser, auditedUpdate, dryRunArg, refArg, run, type ToolContext } from './common.ts';
 
 /** Datentypen, die über diesen Server geändert werden – nur diese lassen sich zurücksetzen. */
-const ENTITIES = ['article', 'ticket', 'contract', 'timeRecord', 'comment', 'project', 'projectTask', 'recurringInvoice'] as const;
+const ENTITIES = ['article', 'ticket', 'contract', 'timeRecord', 'comment', 'project', 'projectTask'] as const;
 const ENTITY_SET = new Set<string>(ENTITIES);
 const MANAGED_KEYS = new Set(['version', 'createdDate', 'lastModifiedDate']);
 
@@ -124,7 +123,7 @@ export function registerChangeTools(ctx: ToolContext): void {
         'Zeigt die Änderungen, die mit dem eigenen weclapp-Nutzer über diesen MCP-Server gemacht wurden (neueste zuerst), mit altem und neuem Stand der betroffenen Felder. ' +
         'Änderungen direkt in weclapp oder über andere Wege stehen nicht im Protokoll.',
       inputSchema: z.object({
-        entity: z.enum(ENTITIES).optional().describe('Nur Änderungen an diesem Datentyp (projectTask = Projektschritt, recurringInvoice = wiederkehrende Rechnung).'),
+        entity: z.enum(ENTITIES).optional().describe('Nur Änderungen an diesem Datentyp (projectTask = Projektschritt).'),
         entityId: refArg('Nur Änderungen an diesem Datensatz.'),
         since: z.string().max(40).optional().describe('Nur Änderungen ab diesem Zeitpunkt (ISO-8601).'),
         limit: z.number().int().min(1).max(100).optional().describe('Maximale Anzahl (Standard 25).'),
@@ -166,9 +165,6 @@ export function registerChangeTools(ctx: ToolContext): void {
         if (entry.truncated) throw new Error('Der alte Stand war zu groß für das Protokoll; diese Änderung lässt sich nicht automatisch zurücksetzen.');
         if (!ENTITY_SET.has(entry.entity) || !entry.entityId) throw new Error('Dieser Protokolleintrag lässt sich nicht zurücksetzen.');
         const { entity, entityId } = entry;
-        if (entity === 'recurringInvoice' && !ctx.recurringInvoices) {
-          throw new Error('Wiederkehrende Rechnungen sind auf diesem Server ausgeschaltet (WECLAPP_RECURRING_INVOICES).');
-        }
 
         let current: Entity;
         try {
@@ -194,8 +190,6 @@ export function registerChangeTools(ctx: ToolContext): void {
             throw new Error(`Abgebrochen: Der Datensatz wurde seit der Änderung anders verändert (${details}). Bitte manuell prüfen.`);
           }
           const restore = restoreValues(before, current);
-          // Das alte Datum kann inzwischen verstrichen sein: zurückgesetzt würde weclapp sofort eine Rechnung erzeugen
-          if (entity === 'recurringInvoice') assertFutureInvoiceDate(restore.nextInvoiceDate);
           const outcome = await auditedUpdate(ctx, 'weclapp_undo_change', entity, entityId, restore, { version: current.version, dryRun, undoes: entry.id });
           const marked = 'changeId' in outcome ? await mark(outcome.changeId) : {};
           return { undone: !dryRun, restored: restore, ...outcome, ...marked };

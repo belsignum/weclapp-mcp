@@ -45,7 +45,7 @@ export function createWeclappServer(client: WeclappClient, options: ServerOption
     timeZone === 'UTC'
       ? '- Zeitangaben sind ISO-8601 in UTC: die Ausgabe endet auf "Z", Angaben ohne Zeitzone gelten als UTC.'
       : `- Zeitangaben sind ISO-8601 in der Zeitzone des Mandanten (${timeZone}): die Ausgabe trägt deren Offset, z. B. 2026-11-20T00:00:00.000+01:00, und Angaben ohne Offset (2026-11-20, 2026-11-20T09:30) gelten in dieser Zeitzone.`,
-    ...(recurringInvoices ? ['- Wiederkehrende Rechnungen sind Vorlagen: weclapp erzeugt daraus am nextInvoiceDate von selbst Ausgangsrechnungen und mailt sie je nach Einstellung an den Kunden.'] : []),
+    ...(recurringInvoices ? ['- Wiederkehrende Rechnungen sind Vorlagen: weclapp erzeugt daraus am nextInvoiceDate von selbst Ausgangsrechnungen und mailt sie je nach Einstellung an den Kunden. Ändern lassen sie sich nur in weclapp selbst.'] : []),
     readOnly ? '- Dieser Server ist im Nur-Lesen-Modus.' : '- Jede Schreibaktion wird protokolliert und liefert eine changeId; weclapp_undo_change macht sie rückgängig.',
     ...(!readOnly && options.writeBudget.max > 0 ? [`- Pro Stunde sind höchstens ${options.writeBudget.max} Schreibaktionen möglich. Ist das Limit erreicht, den Nutzer informieren statt es erneut zu versuchen.`] : []),
   ];

@@ -3,13 +3,11 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import type { Client } from '@modelcontextprotocol/client';
 import { loadWeclappConfig } from '../src/config.ts';
-import { assertFutureInvoiceDate } from '../src/weclapp/recurring.ts';
-import { setTimeZone } from '../src/weclapp/format.ts';
-import { connect, json, startMcp, text } from './helpers.ts';
+import { connect, json, startMcp } from './helpers.ts';
 import { startMockWeclapp } from './mock-weclapp.ts';
 
 const DAY = 86_400_000;
-const TOOLS = ['weclapp_get_recurring_invoice', 'weclapp_search_recurring_invoices', 'weclapp_update_recurring_invoice'];
+const TOOLS = ['weclapp_get_recurring_invoice', 'weclapp_search_recurring_invoices'];
 
 test('WECLAPP_RECURRING_INVOICES: Standard aus, Schalter in beiden Compose-Dateien und .env.example', async () => {
   assert.equal(loadWeclappConfig({ WECLAPP_TENANT: 'acme' }).recurringInvoices, false);
@@ -20,27 +18,11 @@ test('WECLAPP_RECURRING_INVOICES: Standard aus, Schalter in beiden Compose-Datei
   assert.match(await readFile(new URL('../.env.example', import.meta.url), 'utf8'), /^WECLAPP_RECURRING_INVOICES=false$/m);
 });
 
-test('Nächste Rechnung: frühestens morgen, gerechnet beim Mandanten', () => {
-  setTimeZone('Europe/Berlin');
-  try {
-    const now = Date.parse('2026-12-25T23:30:00Z'); // in Berlin schon der 26.
-    for (const value of ['2026-12-25', '2026-12-26', '2020-01-01', now, '2026-12-26T18:00']) {
-      assert.throws(() => assertFutureInvoiceDate(value, now), /nicht in der Zukunft/, String(value));
-    }
-    for (const value of ['2026-12-27', '2027-02-01', now + 2 * DAY, null, undefined, '']) assert.doesNotThrow(() => assertFutureInvoiceDate(value, now));
-    assert.throws(() => assertFutureInvoiceDate('01.02.2027', now), /kein gültiges Datum/);
-    assert.throws(() => assertFutureInvoiceDate({}, now), /ISO-8601/);
-  } finally {
-    setTimeZone('UTC');
-  }
-});
-
 describe('Wiederkehrende Rechnungen', () => {
   let mock: Awaited<ReturnType<typeof startMockWeclapp>>;
   let mcp: Awaited<ReturnType<typeof startMcp>>;
   let anna: Client;
   const next = Date.now() + 30 * DAY;
-  const row = () => mock.data.recurringInvoice.find((entry) => entry.id === '90')!;
 
   before(async () => {
     mock = await startMockWeclapp();
@@ -75,12 +57,11 @@ describe('Wiederkehrende Rechnungen', () => {
   });
 
   const call = (name: string, args: Record<string, unknown> = {}) => anna.callTool({ name, arguments: args });
-  const update = (fields: Record<string, unknown>, extra: Record<string, unknown> = {}) => call('weclapp_update_recurring_invoice', { id: '90', fields, ...extra });
   const names = async (client: Client) => (await client.listTools()).tools.map((tool) => tool.name).filter((name) => name.includes('recurring')).sort();
 
-  test('Schalter: aus = keine Tools, an = alle drei, nur lesend = ohne Ändern', async () => {
+  test('Schalter: aus = keine Tools, an = suchen und lesen, auch im Nur-Lesen-Modus', async () => {
     assert.deepEqual(await names(anna), TOOLS);
-    for (const [options, expected] of [[{}, []], [{ recurringInvoices: true, readOnly: true }, TOOLS.slice(0, 2)]] as const) {
+    for (const [options, expected] of [[{}, []], [{ recurringInvoices: true, readOnly: true }, TOOLS]] as const) {
       const other = await startMcp(mock.baseUrl, options);
       const client = await connect(other.url, 'token-anna');
       try {
@@ -116,45 +97,5 @@ describe('Wiederkehrende Rechnungen', () => {
     const data = json(await call('weclapp_get_recurring_invoice', { id: '90' }));
     assert.equal(data.nextInvoiceDate, new Date(next).toISOString());
     assert.equal(data.recurringInvoiceItems.length, 2);
-  });
-
-  test('Ändern und zurücksetzen: Position ersetzt, Protokoll, Rückgängig', async () => {
-    const dry = json(await update({ recordFreeText: 'neu' }, { dryRun: true }));
-    assert.equal(dry.dryRun, true);
-    assert.equal(row().recordFreeText, 'alt');
-
-    const changed = json(await update({ recordFreeText: 'neu', recurringInvoiceItems: [{ id: '901', articleId: '1', title: 'Hosting', quantity: '1', unitPrice: '12' }] }));
-    assert.equal(row().recordFreeText, 'neu');
-    assert.equal((row().recurringInvoiceItems as unknown[]).length, 1);
-
-    const [entry] = json(await call('weclapp_list_changes', { entity: 'recurringInvoice' })).result;
-    assert.deepEqual([entry.changeId, entry.tool, entry.undoable], [changed.changeId, 'weclapp_update_recurring_invoice', true]);
-    assert.equal(json(await call('weclapp_undo_change', { changeId: changed.changeId })).undone, true);
-    assert.equal(row().recordFreeText, 'alt');
-    assert.deepEqual((row().recurringInvoiceItems as Array<{ unitPrice: string }>).map((item) => item.unitPrice), ['10', '2']);
-  });
-
-  test('Nächste Rechnung: Vergangenheit abgelehnt, auch im Probelauf; Zukunft und Anhalten gehen', async () => {
-    mock.requests.length = 0;
-    for (const dryRun of [false, true]) {
-      const refused = await update({ nextInvoiceDate: '2020-01-01' }, { dryRun });
-      assert.equal(refused.isError, true);
-      assert.match(text(refused), /nicht in der Zukunft/);
-    }
-    assert.equal(mock.requests.filter((r) => r.method === 'PUT').length, 0);
-
-    const paused = json(await update({ nextInvoiceDate: null }));
-    assert.equal(row().nextInvoiceDate, undefined);
-    json(await call('weclapp_undo_change', { changeId: paused.changeId }));
-    assert.equal(row().nextInvoiceDate, next);
-  });
-
-  test('Rückgängig setzt kein verstrichenes Datum zurück', async () => {
-    row().nextInvoiceDate = Date.parse('2020-01-01T00:00:00Z');
-    const moved = json(await update({ nextInvoiceDate: new Date(next).toISOString() }));
-    const refused = await call('weclapp_undo_change', { changeId: moved.changeId });
-    assert.equal(refused.isError, true);
-    assert.match(text(refused), /nicht in der Zukunft/);
-    assert.equal(row().nextInvoiceDate, next);
   });
 });

@@ -1,7 +1,6 @@
 import * as z from 'zod';
-import { assertFutureInvoiceDate } from '../weclapp/recurring.ts';
 import { compact, contains, toEpochMs, toEpochMsInclusive } from '../weclapp/format.ts';
-import { READ, UPDATE, allFieldsArg, auditedUpdate, dryRunArg, fieldsArg, filterArg, idArg, pagingArgs, refArg, run, search, sortArg, versionArg, type ToolContext } from './common.ts';
+import { READ, allFieldsArg, filterArg, idArg, pagingArgs, refArg, run, search, sortArg, type ToolContext } from './common.ts';
 
 const COMPACT_FIELDS =
   'id,recurringInvoiceNumber,customerId,description,intervalType,interval,intervalDayOfMonth,nextInvoiceDate,lastInvoiceDate,desiredInvoiceStatus,netAmount,grossAmount,recordCurrencyId,responsibleUserId';
@@ -10,11 +9,10 @@ const COMPACT_FIELDS =
  * Wiederkehrende Rechnungen (/recurringInvoice), der Vorläufer der Verträge. Nicht jeder Mandant hat sie,
  * deshalb nur mit WECLAPP_RECURRING_INVOICES=true.
  *
- * Der Datentyp steht nicht in der OpenAPI-Spezifikation; Feldnamen und Filter sind an einem Mandanten
- * beobachtet (25.12.2026, nur lesend).
+ * Der Datentyp steht nicht in der OpenAPI-Spezifikation; Feldnamen und Filter sind an einem Mandanten beobachtet.
+ * Ändern lässt ihn die API nicht: PUT beantwortet weclapp in v1 und v2 mit 405, "Allow: GET, HEAD, OPTIONS" (25.12.2026).
  */
-export function registerRecurringInvoiceTools(ctx: ToolContext): void {
-  const { server, client, readOnly, recurringInvoices } = ctx;
+export function registerRecurringInvoiceTools({ server, client, recurringInvoices }: ToolContext): void {
   if (!recurringInvoices) return;
 
   server.registerTool(
@@ -62,35 +60,10 @@ export function registerRecurringInvoiceTools(ctx: ToolContext): void {
     {
       title: 'Wiederkehrende Rechnung lesen',
       description:
-        'Liest eine wiederkehrende Rechnung mit allen Feldern: Positionen (recurringInvoiceItems), Intervall, nächste Rechnung, Leistungszeitraum, Belegtexte, E-Mail-Empfänger und "version" für Änderungen.',
+        'Liest eine wiederkehrende Rechnung mit allen Feldern: Positionen (recurringInvoiceItems), Intervall, nächste Rechnung, Leistungszeitraum, Belegtexte, E-Mail-Empfänger. Ändern lässt sie sich über die API nicht, nur in weclapp selbst.',
       inputSchema: z.object({ id: idArg }),
       annotations: READ,
     },
     ({ id }) => run(() => client.get('recurringInvoice', id)),
-  );
-
-  if (readOnly) return;
-
-  server.registerTool(
-    'weclapp_update_recurring_invoice',
-    {
-      title: 'Wiederkehrende Rechnung ändern',
-      description:
-        'Ändert Felder einer wiederkehrenden Rechnung, z. B. Positionen und Preise, Intervall, nächste Rechnung (nextInvoiceDate), Texte oder Zahlungsbedingung. ' +
-        'Die Änderung wirkt auf alle künftigen Rechnungen; bereits erzeugte Rechnungen bleiben, wie sie sind. ' +
-        'weclapp erzeugt die nächste Rechnung am nextInvoiceDate von selbst und verschickt sie je nach Einstellung der Vorlage per E-Mail an den Kunden: das dem Nutzer nennen, wenn Datum, Empfänger (recordEmailAddresses), Mailvorlage oder desiredInvoiceStatus geändert werden. Ein nextInvoiceDate von heute oder früher lehnt das Tool ab. ' +
-        'Positionen (recurringInvoiceItems) werden als Ganzes ersetzt: vorher mit weclapp_get_recurring_invoice lesen und alle bleibenden Positionen mit ihrer id mitschicken. Änderung vorher mit dem Nutzer bestätigen.',
-      inputSchema: z.object({
-        id: idArg,
-        fields: fieldsArg('{"nextInvoiceDate": "2027-02-01", "recordFreeText": "..."}'),
-        version: versionArg,
-        dryRun: dryRunArg,
-      }),
-      annotations: UPDATE,
-    },
-    ({ id, fields, version, dryRun }) => run(async () => {
-      assertFutureInvoiceDate(fields.nextInvoiceDate);
-      return auditedUpdate(ctx, 'weclapp_update_recurring_invoice', 'recurringInvoice', id, fields, { version, dryRun });
-    }),
   );
 }
